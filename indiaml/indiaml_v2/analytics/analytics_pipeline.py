@@ -113,7 +113,9 @@ class AnalyticsPipeline:
         
         # Calculate percentages and rankings
         global_countries = global_data["globalStats"]["countries"]
-        total_papers = sum(c["paper_count"] for c in global_countries)
+        # Use the distinct paper count for the conference. Summing per-country
+        # counts double-counts papers with authors from multiple countries.
+        total_papers = global_data["conferenceInfo"]["totalAcceptedPapers"]
         
         # Find focus country in global stats
         focus_country_global = next(

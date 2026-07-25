@@ -21,6 +21,11 @@ from indiaml_v2.config import ImporterConfig, load_config
 # Import rating validator from the project root
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from indiaml_v2.pipeline.rating_validator import validate_and_normalize_rating, validate_confidence
+from indiaml_v2.pipeline.paper_pipeline import StatusNormalizer
+
+# Papers with these normalized statuses are not accepted publications and are
+# excluded at import time so downstream analytics never count them.
+EXCLUDED_STATUSES = {'rejected', 'withdrawn'}
 
 class PaperlistsTransformer:
     def __init__(self, config: ImporterConfig = None, database_url: str = None, conference_year: int = None, conference_name: str = None):
@@ -126,6 +131,15 @@ class PaperlistsTransformer:
             paper_start_time = time.time()
             
             try:
+                # Skip papers that were not accepted (rejected/withdrawn)
+                normalized_status = StatusNormalizer.normalize_status(paper_data.get('status'))
+                if normalized_status in EXCLUDED_STATUSES:
+                    self.logger.info(f"Paper {paper_id} status '{paper_data.get('status')}' is not accepted, skipping",
+                                   paper_id=paper_id, title=paper_title)
+                    skipped_count += 1
+                    self.stats['papers_skipped'] += 1
+                    continue
+
                 # Check if paper already exists
                 if self.paper_exists(paper_id):
                     self.logger.info(f"Paper {paper_id} already exists, skipping", 
@@ -187,8 +201,13 @@ class PaperlistsTransformer:
                                  total_duration=total_duration,
                                  avg_time_per_paper=total_duration/max(1, successful_count))
         
-        # Perform post-import verification
-        self.verify_import_success(paperlists_json, successful_count)
+        # Perform post-import verification against the accepted papers only,
+        # since rejected/withdrawn papers are intentionally not imported.
+        accepted_data = [
+            p for p in paperlists_json
+            if StatusNormalizer.normalize_status(p.get('status')) not in EXCLUDED_STATUSES
+        ]
+        self.verify_import_success(accepted_data, successful_count)
         
         self.logger.end_operation("transform_paperlists_data", success=True)
     
